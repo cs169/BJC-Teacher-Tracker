@@ -9,6 +9,8 @@ class TeachersController < ApplicationController
   include SchoolParams
   include CsvProcess
 
+  CONTACT_EMAIL = "contact@bjc.berkeley.edu"
+
   # Authorization runs before any record is loaded, so a failed lookup can't be
   # used to probe which teacher ids exist.
   before_action :require_login, except: [:new, :create]
@@ -52,11 +54,8 @@ class TeachersController < ApplicationController
   end
 
   def create
-    if existing_teacher
-      redirect_to login_path,
-            notice: "You already have signed up with '#{@teacher.email}'. Please log in."
-      return
-    end
+    return if redirect_existing_account
+
 
     load_school
     if @school.new_record?
@@ -107,11 +106,7 @@ class TeachersController < ApplicationController
 
   def update
     if @teacher.denied? && !is_admin?
-      redirect_to root_path, alert: "Failed to update your information. You have already been denied. If you have questions, please email contact@bjc.berkeley.edu."
-      return
-    elsif @teacher.id != current_user.id && !is_admin?
-      Sentry.capture_message("BAD UPDATE: #{current_user.id} attempted to edit #{@teacher.id}")
-      redirect_to root_path, alert: "You are attempting to update another user's record."
+      redirect_to root_path, alert: "Your application has been denied, so your information can't be updated. If you have questions, please email #{CONTACT_EMAIL}."
       return
     end
 
@@ -226,11 +221,33 @@ class TeachersController < ApplicationController
     redirect_to new_teacher_path, alert: "Email address or Snap username already in use. Please use a different email or Snap username."
   end
 
-  # Signing up with an email that is already on file never updates that
-  # record; the teacher is sent to log in instead.
+  # Signing up never updates an existing record. Returns true when it has
+  # redirected, in which case #create must stop.
+  #  * A logged in teacher already has an account, so they are sent to edit it.
+  #  * Otherwise, if the email is already on file, a visitor is sent to log in
+  #    and an admin is sent to the teacher who has that email.
+  def redirect_existing_account
+    if logged_in? && !is_admin?
+      redirect_to edit_teacher_path(current_user), notice: "You already have an account. You can update your information here."
+      return true
+    end
+
+    existing = existing_teacher
+    return false if existing.nil?
+
+    if is_admin?
+      redirect_to edit_teacher_path(existing), alert: "#{existing.full_name} already has an account with the email '#{primary_email_param}'."
+    else
+      # Echo the address that was typed in, not the one on file, so this
+      # can't be used to look up a teacher's primary email from another one.
+      redirect_to login_path, notice: "An account with the email '#{primary_email_param}' already exists. Please log in."
+    end
+    true
+  end
+
   def existing_teacher
-    @teacher = EmailAddress.find_by(email: primary_email_param)&.teacher
-    @teacher.present?
+    return if primary_email_param.blank?
+    EmailAddress.find_by(email: primary_email_param.strip.downcase)&.teacher
   end
 
   def update_school_through_teacher
@@ -248,11 +265,11 @@ class TeachersController < ApplicationController
 
   def fail_to_update
     if @teacher.admin_attributes_changed? && !is_admin?
-      flash.now[:alert] = "Failed to update your information. If you want to change your email or Snap! username, please email contact@bjc.berkeley.edu."
+      flash.now[:alert] = "You can't change your email or Snap! username yourself. To change either one, please email #{CONTACT_EMAIL}."
       render "edit"
       return true
     elsif !@teacher.save
-      flash.now[:alert] = "Failed to update data. #{@teacher.errors.full_messages.to_sentence}"
+      flash.now[:alert] = "Your changes could not be saved: #{@teacher.errors.full_messages.to_sentence}."
       render "edit"
       return true
     end
