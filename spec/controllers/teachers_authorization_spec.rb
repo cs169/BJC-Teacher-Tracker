@@ -145,7 +145,33 @@ RSpec.describe TeachersController, type: :request do
           post teachers_path, params: signup_params.merge(email: { primary: existing_email })
         }.not_to change { [Teacher.count, School.count, teacher.reload.first_name] }
         expect(response).to redirect_to(login_path)
-        expect(flash[:notice]).to eq("An account with the email '#{existing_email}' already exists. Please log in.")
+        expect(flash[:notice]).to eq("An account with the email '#{existing_email}' already exists. Please log in to update your information.")
+      end
+
+      it "never shows the address on file when a secondary email is submitted" do
+        EmailAddress.create!(teacher:, email: "secondary@example.edu", primary: false)
+        post teachers_path, params: signup_params.merge(email: { primary: "secondary@example.edu" })
+        expect(response).to redirect_to(login_path)
+        expect(flash[:notice]).to include("secondary@example.edu")
+        expect(flash[:notice]).not_to include(existing_email)
+      end
+
+      it "does not let the visitor reach the edit page without logging in" do
+        post teachers_path, params: signup_params.merge(email: { primary: existing_email })
+        get edit_teacher_path(teacher)
+        expect(response).to redirect_to(login_path)
+      end
+
+      it "sends the teacher to their own edit page once they log in" do
+        post teachers_path, params: signup_params.merge(email: { primary: existing_email })
+        log_in(teacher)
+        expect(response).to redirect_to(edit_teacher_path(teacher))
+      end
+
+      it "sends whoever logs in to their own edit page, not the matched teacher's" do
+        post teachers_path, params: signup_params.merge(email: { primary: existing_email })
+        log_in(other_teacher)
+        expect(response).to redirect_to(edit_teacher_path(other_teacher))
       end
 
       it "matches an existing email regardless of case or surrounding spaces" do

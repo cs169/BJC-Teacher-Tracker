@@ -240,7 +240,9 @@ class TeachersController < ApplicationController
     else
       # Echo the address that was typed in, not the one on file, so this
       # can't be used to look up a teacher's primary email from another one.
-      redirect_to login_path, notice: "An account with the email '#{primary_email_param}' already exists. Please log in."
+      # Editing needs a login first; once they log in they land on their own edit page.
+      session[:edit_on_login] = true
+      redirect_to login_path, notice: "An account with the email '#{primary_email_param}' already exists. Please log in to update your information."
     end
     true
   end
