@@ -167,7 +167,7 @@ Feature: submit a form as a teacher
     And I select "Public" from "School Type"
     And I press "Submit"
     Then I should be on the login page
-    And I should see "Please log in."
+    And I should see "An account with the email 'alice@berkeley.edu' already exists. Please log in to update your information."
     And the "first_name" of the user with email "alice@berkeley.edu" should be "Alice"
 
   Scenario: Filling out new form with existing Snap should not create new teacher
