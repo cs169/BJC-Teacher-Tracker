@@ -46,9 +46,10 @@ class ApplicationController < ActionController::Base
   end
 
   def require_edit_permission
-    unless current_user.id == params[:id].to_i || is_admin?
-      redirect_to edit_teacher_path(current_user.id), alert: "You can only edit your own information"
-    end
+    return if current_user.id == params[:id].to_i || is_admin?
+
+    Sentry.capture_message("Unauthorized edit: teacher #{current_user.id} attempted #{controller_name}##{action_name} on teacher #{params[:id]}")
+    redirect_to edit_teacher_path(current_user.id), alert: "You can only edit your own information"
   end
 
   private
