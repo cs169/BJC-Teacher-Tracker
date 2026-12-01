@@ -82,4 +82,137 @@ RSpec.describe TeachersController, type: :request do
       }.to change { other_teacher.files.count }.from(1).to(0)
     end
   end
+
+  describe "editing another teacher's record" do
+    it "redirects to the teacher's own edit page and reports the attempt to Sentry" do
+      log_in(teacher)
+      expect(Sentry).to receive(:capture_message)
+        .with("Unauthorized edit: teacher #{teacher.id} attempted teachers#update on teacher #{other_teacher.id}")
+      expect {
+        patch teacher_path(other_teacher), params: { teacher: { first_name: "Hacked" } }
+      }.not_to change { other_teacher.reload.first_name }
+      expect(response).to redirect_to(edit_teacher_path(teacher.id))
+      expect(flash[:alert]).to eq("You can only edit your own information")
+    end
+
+    it "does not report to Sentry when a teacher edits their own record" do
+      log_in(teacher)
+      expect(Sentry).not_to receive(:capture_message)
+      get edit_teacher_path(teacher)
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "does not report to Sentry when an admin edits a teacher" do
+      log_in(admin)
+      expect(Sentry).not_to receive(:capture_message)
+      get edit_teacher_path(other_teacher)
+      expect(response).to have_http_status(:ok)
+    end
+  end
+
+  describe "PATCH /teachers/:id as a denied teacher" do
+    it "does not update and explains why" do
+      teacher.denied!
+      log_in(teacher)
+      expect {
+        patch teacher_path(teacher), params: { teacher: { more_info: "Please reconsider" } }
+      }.not_to change { teacher.reload.more_info }
+      expect(response).to redirect_to(root_path)
+      expect(flash[:alert]).to eq("Your application has been denied, so your information can't be updated. If you have questions, please email contact@bjc.berkeley.edu.")
+    end
+  end
+
+  describe "POST /teachers (signup)" do
+    let(:signup_params) do
+      {
+        school: { name: "New School", country: "US", city: "Berkeley", state: "CA", website: "newschool.edu",
+                  school_type: "public", grade_level: "high_school" },
+        teacher: { first_name: "New", last_name: "Person", status: 0, snap: "new_person",
+                   personal_website: "https://example.com" },
+        email: { primary: "new.person@newschool.edu" }
+      }
+    end
+    let(:existing_email) { teacher.primary_email }
+
+    context "when logged out" do
+      it "creates a teacher for an email that is not on file" do
+        expect { post teachers_path, params: signup_params }.to change { Teacher.count }.by(1)
+        expect(response).to redirect_to(root_path)
+      end
+
+      it "redirects to login, naming the submitted email, when the email is already on file" do
+        expect {
+          post teachers_path, params: signup_params.merge(email: { primary: existing_email })
+        }.not_to change { [Teacher.count, School.count, teacher.reload.first_name] }
+        expect(response).to redirect_to(login_path)
+        expect(flash[:notice]).to eq("An account with the email '#{existing_email}' already exists. Please log in to update your information.")
+      end
+
+      it "never shows the address on file when a secondary email is submitted" do
+        EmailAddress.create!(teacher:, email: "secondary@example.edu", primary: false)
+        post teachers_path, params: signup_params.merge(email: { primary: "secondary@example.edu" })
+        expect(response).to redirect_to(login_path)
+        expect(flash[:notice]).to include("secondary@example.edu")
+        expect(flash[:notice]).not_to include(existing_email)
+      end
+
+      it "does not let the visitor reach the edit page without logging in" do
+        post teachers_path, params: signup_params.merge(email: { primary: existing_email })
+        get edit_teacher_path(teacher)
+        expect(response).to redirect_to(login_path)
+      end
+
+      it "sends the teacher to their own edit page once they log in" do
+        post teachers_path, params: signup_params.merge(email: { primary: existing_email })
+        log_in(teacher)
+        expect(response).to redirect_to(edit_teacher_path(teacher))
+      end
+
+      it "sends whoever logs in to their own edit page, not the matched teacher's" do
+        post teachers_path, params: signup_params.merge(email: { primary: existing_email })
+        log_in(other_teacher)
+        expect(response).to redirect_to(edit_teacher_path(other_teacher))
+      end
+
+      it "matches an existing email regardless of case or surrounding spaces" do
+        expect {
+          post teachers_path, params: signup_params.merge(email: { primary: " #{existing_email.upcase} " })
+        }.not_to change { Teacher.count }
+        expect(response).to redirect_to(login_path)
+      end
+    end
+
+    context "when logged in as a teacher" do
+      before { log_in(teacher) }
+
+      it "redirects to the teacher's edit page instead of creating a second account" do
+        expect { post teachers_path, params: signup_params }.not_to change { [Teacher.count, School.count] }
+        expect(response).to redirect_to(edit_teacher_path(teacher))
+        expect(flash[:notice]).to eq("You already have an account. You can update your information here.")
+      end
+
+      it "does not update the teacher when they submit their own email" do
+        expect {
+          post teachers_path, params: signup_params.merge(email: { primary: existing_email })
+        }.not_to change { teacher.reload.attributes }
+        expect(response).to redirect_to(edit_teacher_path(teacher))
+      end
+    end
+
+    context "when logged in as an admin" do
+      before { log_in(admin) }
+
+      it "creates a teacher for an email that is not on file" do
+        expect { post teachers_path, params: signup_params }.to change { Teacher.count }.by(1)
+      end
+
+      it "redirects to the existing teacher's edit page when the email is already on file" do
+        expect {
+          post teachers_path, params: signup_params.merge(email: { primary: existing_email })
+        }.not_to change { Teacher.count }
+        expect(response).to redirect_to(edit_teacher_path(teacher))
+        expect(flash[:alert]).to eq("#{teacher.full_name} already has an account with the email '#{existing_email}'.")
+      end
+    end
+  end
 end
